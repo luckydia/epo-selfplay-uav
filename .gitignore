@@ -1,0 +1,29 @@
+# Python and local development
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+.idea/
+.env
+.env.*
+!.env.example
+
+# Training, experiment tracking, and checkpoints
+wandb/
+model/
+models/
+*.pt
+*.log
+
+# Experiment outputs can also contain reusable diagnostic scripts.
+**/logs/**
+!**/logs/**/
+!**/logs/**/*.py
+
+# Downloaded map collections and generated figures
+geojson_maps/
+img/
+paper_maps/
+
+/rl/
