@@ -12,7 +12,6 @@ venv/
 # Training, experiment tracking, and checkpoints
 wandb/
 model/
-models/
 tests/
 *.pt
 *.log
