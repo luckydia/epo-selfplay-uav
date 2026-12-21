@@ -152,6 +152,7 @@ class MultiDroneBuildingEnv(gym.Env):
         crop_width: float | None = None,
         mission_range: tuple[float, float] | None = None,
         departure_crossing_prob: float = 0.0,
+        fixed_missions: bool = False,
     ) -> None:
         super().__init__()
         self.realism = copy.copy(realism if realism is not None else config.ACTIVE_REALISM)
@@ -167,6 +168,7 @@ class MultiDroneBuildingEnv(gym.Env):
             sources = [get_building_source(p) for p in normalize_geojson_paths(geojson_paths, geojson_path)]
         self.sources = list(sources)
         self.num_drones = int(num_drones)
+        self.fixed_missions = fixed_missions
         if not 0.0 <= departure_crossing_prob <= 1.0:
             raise ValueError("departure_crossing_prob must be between 0 and 1")
         self.departure_crossing_prob = departure_crossing_prob
@@ -184,7 +186,7 @@ class MultiDroneBuildingEnv(gym.Env):
             hazard_mode=self.hazard_mode,
             hazard_stage=self.hazard_stage,
             pedestrian_hazards=self.pedestrian_hazards,
-            crop_width=crop_width, mission_range=mission_range,
+            crop_width=crop_width, mission_range=mission_range, fixed_missions=fixed_missions,
         )
 
         self.obs_dim = OBS_DIM + (HAZARD_OBS_DIM if hazard_mode != "off" else 0)
@@ -851,7 +853,7 @@ class MultiDroneBuildingEnv(gym.Env):
             urg, risk, spd = sty[:, 0], sty[:, 1], sty[:, 2]
         self.steps += 1
         self.crop_steps += 1
-        self.agent_steps += 1
+        self.agent_steps += self.active if self.fixed_missions else 1
 
         old_pos = self.pos.copy()
         old_vel = self.vel
@@ -859,6 +861,9 @@ class MultiDroneBuildingEnv(gym.Env):
             pos, vel = self._realistic_step(actions_world)
         else:
             pos, vel = point_mass_step(self.pos, self.vel, actions_world)
+        if self.fixed_missions:
+            pos[~self.active] = old_pos[~self.active]
+            vel[~self.active] = 0.0
         self.pos, self.vel = pos.astype(np.float32), vel.astype(np.float32)
         self.prev_cmd = actions_world.astype(np.float32).copy()
         self._update_sensing()
@@ -877,6 +882,13 @@ class MultiDroneBuildingEnv(gym.Env):
         seg_points = seg.reshape(-1, 3).astype(np.float64)
         small_hit = m.small_collides_many(seg_points).reshape(4, N).any(axis=0)
         seg_hit = m._raster_collides_many(seg_points).reshape(4, N).any(axis=0) | small_hit
+        if self.fixed_missions:
+            oob &= self.active
+            lateral &= self.active
+            ground &= self.active
+            ceil_hit &= self.active
+            seg_hit &= self.active
+            small_hit &= self.active
         small_obstacle_collision = small_hit & ~oob
         building_hit = oob | seg_hit
         hazard_dist = np.full((N, len(self.hazard_active)), np.inf, dtype=np.float32)
@@ -884,6 +896,8 @@ class MultiDroneBuildingEnv(gym.Env):
         if live.size:
             hazard_dist[:, live] = swept_distances_to_actors(old_pos, self.pos,
                                                              old_hazard_pos[live], new_hazard_pos[live])
+        if self.fixed_missions:
+            hazard_dist[~self.active] = np.inf
         hazard_collision = hazard_dist < DRONE_COLLISION_DISTANCE
         hazard_near = (hazard_dist >= DRONE_COLLISION_DISTANCE) & (hazard_dist < WELL_CLEAR_DISTANCE)
         hazard_near_pen = (np.clip((WELL_CLEAR_DISTANCE - hazard_dist) / WELL_CLEAR_DISTANCE, 0.0, 1.0)
@@ -900,6 +914,9 @@ class MultiDroneBuildingEnv(gym.Env):
         # A collision (<2 m) terminates both agents. Non-collision well-clear
         # violations (2..6 m) incur a separate graded penalty and are logged.
         D = swept_pair_distances(old_pos, self.pos)
+        if self.fixed_missions:
+            D[~self.active, :] = np.inf
+            D[:, ~self.active] = np.inf
         pair_collision = D < DRONE_COLLISION_DISTANCE
         pair_near_miss = (D >= DRONE_COLLISION_DISTANCE) & (D < WELL_CLEAR_DISTANCE)
         pair_well_clear = D < WELL_CLEAR_DISTANCE
@@ -944,6 +961,8 @@ class MultiDroneBuildingEnv(gym.Env):
         col_near_pad = int((drone_hit & near_home).sum())
         col_return = int((drone_hit & (self.mission_phase == 1)).sum())
         delivery_reached = (self.mission_phase == 0) & (dist < GOAL_RADIUS) & ~collided
+        if self.fixed_missions:
+            delivery_reached &= self.active
         reached, newly_queued = self._schedule_landings(home_dist, collided)
 
         dist = np.linalg.norm(self.goal - self.pos, axis=1)
@@ -985,7 +1004,9 @@ class MultiDroneBuildingEnv(gym.Env):
 
         terminated = collided | reached
         truncated = (self.agent_steps >= self.max_episode_steps) & ~terminated
-        new_crop = self.crop_steps >= self.crop_life_cur
+        if self.fixed_missions:
+            truncated &= self.active
+        new_crop = not self.fixed_missions and self.crop_steps >= self.crop_life_cur
         if new_crop:
             truncated = ~terminated          # A crop switch truncates every active mission.
 
@@ -999,10 +1020,18 @@ class MultiDroneBuildingEnv(gym.Env):
             self.mission_phase[switched] = 1
             self.goal[switched] = self.home[switched]
             self.prev_dist[switched] = np.linalg.norm(self.goal[switched] - self.pos[switched], axis=1)
+        if self.fixed_missions and done.any():
+            self.active[done] = False
+            self.pad_queued[done] = False
+            self.pad_queue_since[done] = -1
+            self.pad_hold_slot[done] = -1
+            self.pad_approach_owner[np.isin(self.pad_approach_owner, np.flatnonzero(done))] = -1
         # Finished missions still need their observations from before respawn.
         obs_final = self._get_obs(clearance)
 
-        if new_crop:
+        if self.fixed_missions:
+            obs = obs_final
+        elif new_crop:
             self._reset_crop_and_respawn()
             obs = self._get_obs()
         elif done.any():

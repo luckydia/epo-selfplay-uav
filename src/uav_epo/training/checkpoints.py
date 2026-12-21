@@ -160,7 +160,6 @@ def resume_training(trainer, path: str) -> None:
     logger.info(f"[resume] {path}: iteration {trainer.iteration}, curriculum level {trainer.curr_level:.2f}")
 
 def save_checkpoint(trainer, tag: str = "latest") -> Path:
-    trainer.model_dir.mkdir(parents=True, exist_ok=True)
     path = trainer.model_dir / f"epo_{tag}.pt"
     state = {
         "policy_state_dict": trainer.policy.state_dict(),
@@ -212,15 +211,20 @@ def save_checkpoint(trainer, tag: str = "latest") -> Path:
             },
         },
     }
-    # Publish only complete checkpoints so an evaluator can open the latest file during training.
-    with tempfile.NamedTemporaryFile(dir=trainer.model_dir, suffix=".tmp", delete=False) as tmp:
+    atomic_torch_save(state, path)
+    return path
+
+
+def atomic_torch_save(state: dict[str, Any], path: Path) -> None:
+    """Replace the checkpoint only after its new contents have been written."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, suffix=".tmp", delete=False) as tmp:
         pending = Path(tmp.name)
     try:
         torch.save(state, pending)
         pending.replace(path)
     finally:
         pending.unlink(missing_ok=True)
-    return path
 
 def save_history_csv(trainer, path: Path | None = None) -> Path | None:
     """Write the scalar metrics of every iteration to a CSV (read by plot_training_curves; wandb is not needed)."""

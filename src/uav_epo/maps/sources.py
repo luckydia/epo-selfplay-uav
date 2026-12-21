@@ -18,6 +18,7 @@ from ..config import (
     TALL_HEIGHT,
     WIRE_KINDS,
     logger,
+    resolve_geojson_path,
 )
 
 try:
@@ -58,15 +59,6 @@ def _choose_height_column(columns) -> str:
         if col in columns:
             return col
     raise ValueError(f"No building height column found. Expected one of: {preferred}.")
-
-def _resolve_map_path(path: str | Path) -> Path:
-    map_path = Path(path)
-    if map_path.is_absolute() or map_path.is_file():
-        return map_path
-    project_root = Path(__file__).resolve().parents[3]
-    project_path = project_root / map_path
-    return project_path if project_path.is_file() else map_path
-
 
 def _sibling_lines_path(path: Path) -> str | None:
     """Path of <slug>_lines.geojson next to a <slug>_urban or <slug>_buildings file, if it exists."""
@@ -182,7 +174,7 @@ class BuildingSource:
         if gpd is None:
             raise ImportError("geopandas is required: pip install geopandas shapely")
         t0 = time.time()
-        source_path = _resolve_map_path(path)
+        source_path = resolve_geojson_path(path)
         gdf = gpd.read_file(source_path)
         col = _choose_height_column(gdf.columns)
 
@@ -230,7 +222,7 @@ class BuildingSource:
         polys = list(gdf.geometry.values) + extra_polys
 
         wires = roads = None
-        lp = _resolve_map_path(lines_path) if lines_path else _sibling_lines_path(source_path)
+        lp = resolve_geojson_path(lines_path) if lines_path else _sibling_lines_path(source_path)
         if lp is not None:
             try:
                 wires, roads = _load_lines(lp, utm, float(scale))

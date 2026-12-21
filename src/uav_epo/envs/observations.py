@@ -96,6 +96,8 @@ def build_observations(env, clearance: np.ndarray | None = None) -> np.ndarray:
             Vl = np.stack([c * Vw[..., 0] + s * Vw[..., 1], -s * Vw[..., 0] + c * Vw[..., 1], Vw[..., 2]], axis=-1)
         else:
             Rl, Vl = Rw, Vw
+        if env.fixed_missions:
+            D[:, ~env.active] = np.inf
         np.fill_diagonal(D, np.inf)
         slots = min(MAX_LOCAL_DRONES, N - 1)
         rows = np.arange(N)[:, None]

@@ -13,10 +13,11 @@ venv/
 wandb/
 model/
 models/
+tests/
 *.pt
 *.log
 
-# Experiment outputs can also contain reusable diagnostic scripts.
+# Experiment outputs
 **/logs/**
 !**/logs/**/
 !**/logs/**/*.py
@@ -25,5 +26,3 @@ models/
 geojson_maps/
 img/
 paper_maps/
-
-/rl/

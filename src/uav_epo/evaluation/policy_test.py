@@ -50,11 +50,10 @@ def run_policy_test(
     log_to_wandb: bool = False,
     verbose: bool = True,
 ) -> dict[str, float]:
-    """
-    Roll out latent `phi_index` (0 = master) until `n_episodes` episodes finished and report
-    full-mission success / collision / timeout rates, steps, full-mission path
-    efficiency (direct outbound + return distance / flown path), and success
-    by outbound distance bin. Episodes cut by a map change are ignored.
+    """Score delivery-and-return missions for one latent.
+
+    Stop after the step that reaches the episode quota. Skip missions interrupted
+    by a crop change. Path efficiency uses the direct outbound and return distances.
     """
     set_seed(seed)
     if env is None:

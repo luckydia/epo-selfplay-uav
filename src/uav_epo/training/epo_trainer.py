@@ -20,6 +20,7 @@ from .. import config
 from ..agents.hazard_policy import HazardActorCritic
 from ..agents.policy import LatentActorCritic
 from ..config import (
+    CURR_END_DIST,
     CURR_START_DIST,
     DEVICE,
     DIV_BATCH,
@@ -861,10 +862,11 @@ class EPOSelfPlayTrainer:
             log.update({f"eval/{k.replace('eval_', '')}": v for k, v in ev.items()})   # eval/success, eval/collision, eval/episodes
             eval_str = f" | EVAL succ={ev['eval_success']:.2f} coll={ev['eval_collision']:.2f}"
             if ev["eval_episodes"] > 0:
-                self.eval_hist.append((self.curr_level >= 1.0, ev["eval_success"]))
+                at_final_distance = self.curr_range[1] >= CURR_END_DIST
+                self.eval_hist.append((at_final_distance, ev["eval_success"]))
                 log["eval/success_smooth"] = float(np.mean([score for _, score in self.eval_hist[-EVAL_SMOOTH:]]))
                 final_scores = [score for is_final, score in self.eval_hist if is_final][-EVAL_SMOOTH:]
-                if final_scores:
+                if at_final_distance and final_scores:
                     score = float(np.mean(final_scores))
                     if score > self.best_eval:
                         self.best_eval = score

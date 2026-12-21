@@ -121,6 +121,49 @@ def _benchmark_trajectory_view(label, size, **subplot_kwargs):
     return fig, ax, sidebar
 
 
+def _fleet_topdown_view(title, route_count):
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+
+    legend_height = 0.37 + 0.15 * math.ceil(route_count / 3)
+    map_bottom = legend_height + 1.50
+    height = map_bottom + 7.6 + 0.68
+    fig = Figure(figsize=(10, height))
+    FigureCanvasAgg(fig)
+    ax = fig.add_axes((0.12, map_bottom / height, 0.76, 7.6 / height))
+    ax.set_aspect("equal", adjustable="box")
+    city, separator, details = title.partition(" · ")
+    heading = f"{city} fleet routes" if separator else title
+    if details:
+        heading += f"\n{details}"
+    fig.suptitle(heading, y=0.986, fontsize=11)
+    return fig, ax, None
+
+
+def _fleet_topdown_footer(fig, route_handles, event_handles, cmap, norm):
+    from matplotlib.cm import ScalarMappable
+    from matplotlib.ticker import MaxNLocator
+
+    height = fig.get_figheight()
+    legend_height = 0.37 + 0.15 * math.ceil(len(route_handles) / 3)
+    scale = fig.add_axes((0.275, (legend_height + 0.83) / height, 0.45, 0.13 / height))
+    colorbar = fig.colorbar(ScalarMappable(norm=norm, cmap=cmap), cax=scale, orientation="horizontal",
+                           label="Building height (m)", ticks=MaxNLocator(nbins=5))
+    colorbar.ax.tick_params(labelsize=8, length=3)
+    colorbar.ax.xaxis.label.set_size(8)
+
+    box_height = legend_height + 0.26
+    box = fig.add_axes((0.12, 0.15 / height, 0.76, box_height / height))
+    box.set(xlim=(0, 1), ylim=(0, 1), xticks=[], yticks=[])
+    options = dict(mode="expand", frameon=False, fontsize=7.5, borderaxespad=0,
+                   handletextpad=0.4, labelspacing=0.42)
+    routes = box.legend(handles=route_handles, loc="upper left", ncol=3,
+                        bbox_to_anchor=(0.025, 0, 0.95, 0.96), **options)
+    box.add_artist(routes)
+    box.legend(handles=event_handles, loc="lower left", ncol=4,
+               bbox_to_anchor=(0.025, 0.04, 0.95, 0.96), **options)
+
+
 def _benchmark_building_scale(bmap):
     from matplotlib.colors import LinearSegmentedColormap
 
@@ -149,7 +192,10 @@ def plot_benchmark_paths(env: MultiDroneBuildingEnv, results: List[PlannerResult
         label = f"{title} | {fleet_title}" if fleet_title else f"{title} on {Path(env.geojson_path).stem}"
         return _benchmark_trajectory_view(label, size, **subplot_kwargs)
 
-    top_fig, topdown, top_sidebar = make_view("Top-down routes", (9, 8))
+    if fleet_title:
+        top_fig, topdown, top_sidebar = _fleet_topdown_view(fleet_title, len(results))
+    else:
+        top_fig, topdown, top_sidebar = make_view("Top-down routes", (9, 8))
     scene_fig, scene, scene_sidebar = make_view(
         "Full mission", (11, 8), projection="3d", computed_zorder=False)
     profile_fig, profile, profile_sidebar = make_view("Altitude profile", (10, 5.6))
@@ -282,34 +328,37 @@ def plot_benchmark_paths(env: MultiDroneBuildingEnv, results: List[PlannerResult
         event_handles = [Line2D([], [], color="black", marker=marker, markerfacecolor=face,
                                 linestyle="none", label=label)
                          for label, (marker, face) in symbols.items() if label in visible_symbols]
-        entries = handles + event_handles
-        legend_options = dict(handles=entries, fontsize=8, fancybox=False, labelspacing=0.32,
-                              borderpad=0.35, handletextpad=0.55)
-        inside = None
-        fig.canvas.draw()
-        renderer = fig.canvas.get_renderer()
-        if name == "altitude" and entries:
-            for loc in ("upper right", "upper left", "lower right", "lower left"):
-                candidate = _bw_legend(ax, loc=loc, **legend_options)
-                bounds = candidate.get_window_extent(renderer).padded(6 * fig.dpi / 72)
-                if not any(line.get_path().transformed(line.get_transform()).intersects_bbox(bounds, filled=False)
-                           for line in ax.lines):
-                    inside = candidate
-                    break
-                candidate.remove()
+        if name == "topdown" and fleet_title:
+            _fleet_topdown_footer(fig, handles, event_handles, cmap, norm)
+        else:
+            entries = handles + event_handles
+            legend_options = dict(handles=entries, fontsize=8, fancybox=False, labelspacing=0.32,
+                                  borderpad=0.35, handletextpad=0.55)
+            inside = None
+            fig.canvas.draw()
+            renderer = fig.canvas.get_renderer()
+            if name == "altitude" and entries:
+                for loc in ("upper right", "upper left", "lower right", "lower left"):
+                    candidate = _bw_legend(ax, loc=loc, **legend_options)
+                    bounds = candidate.get_window_extent(renderer).padded(6 * fig.dpi / 72)
+                    if not any(line.get_path().transformed(line.get_transform()).intersects_bbox(bounds, filled=False)
+                               for line in ax.lines):
+                        inside = candidate
+                        break
+                    candidate.remove()
 
-        scale_top = 0.96
-        if entries and inside is None:
-            legend = _bw_legend(sidebar, loc="upper left", borderaxespad=0, **legend_options)
-            legend_bottom = legend.get_window_extent(renderer).transformed(sidebar.transAxes.inverted()).y0
-            scale_top = legend_bottom - 0.045
-        scale_height = min(0.29, scale_top - 0.05)
-        scale = sidebar.inset_axes([0.08, scale_top - scale_height, 0.12, scale_height])
-        scale_norm, scale_label = (event_norm, "Event altitude (m)") if name == "altitude" else (
-            norm, "Building height (m)")
-        colorbar = fig.colorbar(ScalarMappable(norm=scale_norm, cmap=cmap), cax=scale, label=scale_label)
-        colorbar.ax.tick_params(labelsize=8)
-        colorbar.ax.yaxis.label.set_size(8)
+            scale_top = 0.96
+            if entries and inside is None:
+                legend = _bw_legend(sidebar, loc="upper left", borderaxespad=0, **legend_options)
+                legend_bottom = legend.get_window_extent(renderer).transformed(sidebar.transAxes.inverted()).y0
+                scale_top = legend_bottom - 0.045
+            scale_height = min(0.29, scale_top - 0.05)
+            scale = sidebar.inset_axes([0.08, scale_top - scale_height, 0.12, scale_height])
+            scale_norm, scale_label = (event_norm, "Event altitude (m)") if name == "altitude" else (
+                norm, "Building height (m)")
+            colorbar = fig.colorbar(ScalarMappable(norm=scale_norm, cmap=cmap), cax=scale, label=scale_label)
+            colorbar.ax.tick_params(labelsize=8)
+            colorbar.ax.yaxis.label.set_size(8)
         fig.savefig(output, dpi=200, facecolor="white")
         files[name] = str(output)
         if name == "topdown" and landing_zoom is not None:

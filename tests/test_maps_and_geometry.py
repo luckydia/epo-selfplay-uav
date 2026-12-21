@@ -159,3 +159,41 @@ def _st_rays() -> None:
     assert abs(rays[-1] - z) <= RAY_STEP + 0.5, f"down ray should measure the height above ground ({z:.1f} m), got {rays[-1]:.1f}"
     ray_obs = obs[0, -(N_RAYS + TAIL_OBS_DIM):-TAIL_OBS_DIM]
     assert (ray_obs >= 0.0).all() and (ray_obs <= 1.0 + 1e-6).all()
+
+
+def _st_held_out_maps() -> None:
+    from pathlib import Path
+    from unittest import TestCase
+
+    from src.uav_epo.config import held_out_geojson_paths
+
+    train_map = "geojson_maps/train.geojson"
+    test_map = "geojson_maps/heldout.geojson"
+    absolute_train_map = str(Path(train_map).resolve())
+    check = TestCase()
+    for defaults, override in (([absolute_train_map], None), ([test_map], [absolute_train_map])):
+        with check.assertRaisesRegex(ValueError, "overlap"):
+            held_out_geojson_paths([train_map], defaults, override)
+    assert held_out_geojson_paths([train_map], [test_map]) == [test_map]
+    assert held_out_geojson_paths(["synthetic"], [test_map]) == ["synthetic"]
+    assert held_out_geojson_paths(["synthetic"], [test_map], ["synthetic"]) == ["synthetic"]
+
+
+def _st_cli_map_splits() -> None:
+    from contextlib import redirect_stderr, redirect_stdout
+    from io import StringIO
+    from unittest import TestCase
+    from unittest.mock import patch
+
+    from src.uav_epo import cli
+
+    train_map = "geojson_maps/train.geojson"
+    eval_map = "geojson_maps/validation.geojson"
+    with patch.object(cli, "train_epo_selfplay") as train, patch.object(cli, "set_active_realism"):
+        with redirect_stdout(StringIO()):
+            cli.main(["--mode", "train", "--maps", train_map,
+                      "--eval-maps", eval_map, "--test-maps", train_map])
+        assert train.call_args.kwargs["eval_map_paths"] == [eval_map]
+        with redirect_stderr(StringIO()) as stderr, TestCase().assertRaises(SystemExit) as exc:
+            cli.main(["--mode", "train", "--maps", train_map, "--eval-maps", train_map])
+        assert exc.exception.code == 2 and "overlap" in stderr.getvalue()

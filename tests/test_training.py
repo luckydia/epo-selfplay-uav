@@ -18,6 +18,7 @@ from src.uav_epo.config import (
     CURR_START_DIST,
     DEVICE,
     EVAL_CROPS,
+    EVAL_EVERY,
     GATE_INTERVAL,
     GATE_STEP,
     LATENT_DIM,
@@ -509,3 +510,31 @@ def _st_promotion() -> None:
     assert not tr.maybe_promote()
     tr.pro_cnt[:] = 3.0                                                # too few episodes
     assert not tr.maybe_promote()
+
+
+def _st_checkpoint_eval_distance() -> None:
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    trainer = SimpleNamespace(
+        curr_level=1.0,
+        curr_range=(MIN_GOAL_DIST, CURR_END_DIST - 27.5),
+        use_wandb=False,
+        encounter_divergence=dict,
+        evaluate_master=Mock(side_effect=[
+            {"eval_success": 1.0, "eval_collision": 0.0, "eval_episodes": 10},
+            {"eval_success": 0.8, "eval_collision": 0.2, "eval_episodes": 10},
+        ]),
+        eval_hist=[],
+        best_eval=-1.0,
+        best_saved=False,
+        save=Mock(),
+    )
+    EPOSelfPlayTrainer._evaluate_training_iteration(trainer, 1, {})
+    assert trainer.eval_hist == [(False, 1.0)]
+    trainer.save.assert_not_called()
+
+    trainer.curr_range = (MIN_GOAL_DIST, CURR_END_DIST)
+    EPOSelfPlayTrainer._evaluate_training_iteration(trainer, EVAL_EVERY, {})
+    assert trainer.best_saved and trainer.best_eval == 0.8
+    trainer.save.assert_called_once_with("best")

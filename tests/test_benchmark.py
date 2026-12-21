@@ -270,3 +270,57 @@ def _st_apf_landing() -> None:
             env.close()
         random.setstate(py_state)
         np.random.set_state(np_state)
+
+def _st_matched_ablation() -> None:
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    import torch
+
+    from src.uav_epo.evaluation.ablation_missions import (
+        build_mission_manifest, evaluate_mission_manifest, paired_ablation_results,
+        summarize_missions,
+    )
+    from src.uav_epo.envs.drone_env import MultiDroneBuildingEnv
+    from src.uav_epo.maps.sources import make_synthetic_source
+
+    class TestPolicy:
+        def inference_action(self, obs, phi, *, deterministic):
+            return torch.zeros((len(obs), 3), device=obs.device)
+
+    trainer = SimpleNamespace(phi=torch.zeros((1, 8)), policy=TestPolicy())
+    env = MultiDroneBuildingEnv(sources=[make_synthetic_source()], num_drones=2,
+                                max_episode_steps=2, fixed_missions=True)
+    try:
+        scenarios, manifest = build_mission_manifest(env, ["synthetic"], 3)
+        assert len(manifest) == 4
+        step = env.step
+
+        def finish_one(actions):
+            if env.steps == 0:
+                env.pos[0] = env.home[0]
+                env.vel[0] = 0
+                env.mission_phase[0] = 1
+                env.pad_approach_owner[env.station_id[0]] = 0
+                env.goal[0] = env.home[0]
+            return step(actions)
+
+        slow = evaluate_mission_manifest(trainer, env, scenarios)
+        with patch.object(env, "step", side_effect=finish_one):
+            fast = evaluate_mission_manifest(trainer, env, scenarios)
+        assert [row["mission_id"] for row in fast] == [row["mission_id"] for row in manifest]
+        assert [row["mission_id"] for row in slow] == [row["mission_id"] for row in manifest]
+        assert any(row["outcome"] == "success" and row["steps"] == 1 for row in fast)
+        assert not any(row["outcome"] == "success" for row in slow)
+        summaries = [
+            {"seed": seed, "variant": variant, **summarize_missions(rows)}
+            for seed, cohorts in ((14, (fast, slow, slow)), (23, (slow, fast, slow)))
+            for variant, rows in zip(("epo", "latent", "ppo"), cohorts, strict=True)
+        ]
+        paired = paired_ablation_results(summaries)
+        epo_latent = [row for row in paired if row["method"] == "epo" and row["reference"] == "latent"]
+        assert [row["seed"] for row in epo_latent] == [14, 23]
+        assert epo_latent[0]["success_rate_delta_pp"] > 0
+        assert epo_latent[0]["success_rate_delta_pp"] == -epo_latent[1]["success_rate_delta_pp"]
+    finally:
+        env.close()

@@ -437,3 +437,36 @@ def _st_realism_sensing() -> None:
     env2 = _free_env(make_realism("on"), n=1)
     obs2 = env2._get_obs()
     assert obs2[0, OBS_CLEARANCE_INDEX] >= 0.99, "clearance in free air must read 'far'"
+
+def _st_fixed_missions_retire() -> None:
+    env = MultiDroneBuildingEnv(sources=[make_synthetic_source()], num_drones=2,
+                                fixed_missions=True)
+    env.reset()
+    try:
+        # Interrupt the pad owner at the same location where the second UAV will fly.
+        env.pos[0] = env.home[0]
+        env.pos[1] = env.pos[0] + np.array([0, 0, 6], dtype=np.float32)
+        env.vel.fill(0)
+        env.mission_phase[:] = 0
+        env.goal = env.pos + np.array([30, 0, 0], dtype=np.float32)
+        env.agent_steps[0] = env.max_episode_steps - 1
+        station = env.station_id[0]
+        env.pad_approach_owner[station] = 0
+        env.pad_queued[0] = True
+        env.crop_life_cur = 1
+        zero = np.zeros((2, ACTION_DIM), dtype=np.float32)
+        from unittest.mock import patch
+
+        with patch.object(env, "_get_obs", wraps=env._get_obs) as observe:
+            obs, _, term, trunc, info = env.step(zero)
+        observe.assert_called_once()
+        assert not info["crop_switched"] and not term[0] and trunc[0]
+        assert not env.active[0] and env.active[1]
+        assert not env.pad_queued[0] and env.pad_approach_owner[station] == -1
+        neighbors = obs[1, BASE_OBS_DIM:BASE_OBS_DIM + LOCAL_DRONE_FEATURES]
+        assert not neighbors.any()
+        env.pos[1] = env.pos[0].copy()
+        _, _, term, trunc, info = env.step(zero)
+        assert not term[0] and not trunc[0] and not info["drone_hit"].any()
+    finally:
+        env.close()

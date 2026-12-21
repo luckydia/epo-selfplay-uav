@@ -125,19 +125,26 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> None:
     """Parse command-line options and dispatch the requested simulator mode."""
-    args = _build_parser().parse_args(argv)
+    parser = _build_parser()
+    args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     seed = 0 if args.seed is None else args.seed
     population_size = POPULATION_SIZE if args.population_size is None else args.population_size
     rollout_steps = ROLLOUT_STEPS if args.rollout_steps is None else args.rollout_steps
     if args.ckpt is None and args.mode in ("test", "benchmark", "viz"):
         args.ckpt = str(latest_training_checkpoint())
-    maps = [m for m in args.maps.split(",") if m]
+    maps = [path.strip() for path in args.maps.split(",") if path.strip()]
     tags = [t for t in args.tags.split(",") if t]
     eval_override = [m.strip() for m in (args.eval_maps or "").split(",") if m.strip()]
     test_override = [m.strip() for m in (args.test_maps or "").split(",") if m.strip()]
-    eval_maps = held_out_geojson_paths(maps, EVAL_GEOJSON_PATHS, eval_override or None)
-    test_maps = held_out_geojson_paths(maps, TEST_GEOJSON_PATHS, test_override or None)
+    eval_maps, test_maps = [], []
+    try:
+        if args.mode in ("train", "ablation", "hazard-comparison", "viz"):
+            eval_maps = held_out_geojson_paths(maps, EVAL_GEOJSON_PATHS, eval_override or None)
+        if args.mode in ("ablation", "hazard-comparison", "test", "benchmark"):
+            test_maps = held_out_geojson_paths(maps, TEST_GEOJSON_PATHS, test_override or None)
+    except ValueError as exc:
+        parser.error(str(exc))
     iters = args.iters if args.iters is not None else {"sanity": 100, "train": 1000, "ablation": 400}.get(args.mode, 300)
     wb = dict(wandb_project=args.wandb_project, wandb_run_name=args.run_name, wandb_entity=args.wandb_entity,
               wandb_mode=args.wandb_mode, wandb_tags=tags)

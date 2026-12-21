@@ -1,30 +1,15 @@
 #!/usr/bin/env python3
-"""
-Export urban maps from Overture Maps to GeoJSON: buildings with heights (meters)
-plus small obstacles (poles, towers, lamps, ...) and line layers (power lines, roads, rail).
+"""Export city maps from Overture Maps for the UAV simulator.
 
-Pipeline
-  1. For every candidate city a downtown window is downloaded and buildings are scored by
-     how many have a usable height. The best N cities that pass the thresholds are exported.
-  2. For each exported city the infrastructure and transportation layers are downloaded too.
+Rank candidate cities by usable building heights, then export the selected cities.
+Run scripts/map_load.py --help for city and export options.
 
-Install:
-    pip install overturemaps geopandas shapely pandas numpy pyarrow pyogrio
+Each city has a buildings layer, an urban layer that adds small obstacles,
+and an optional lines layer for wires, roads, and rail. The simulator loads
+the urban layer. Coordinates default to local UTM metres.
 
-Usage:
-    python export_overture_cities.py                        # test all candidates, export best 5
-    python export_overture_cities.py --cities nyc chicago sf boston dc
-    python export_overture_cities.py --no-lines             # skip roads / power-line layer
-    python export_overture_cities.py --wgs84                # lon/lat instead of local UTM meters
-
-Files written per city (default: local UTM meters):
-    <city>_buildings.geojson  buildings only
-    <city>_urban.geojson      buildings + small obstacles as polygons   <- load this in the simulator
-                              properties: id, kind, height (m), height_source
-    <city>_lines.geojson      power/communication lines + roads + rail (LineString), NOT solid obstacles
-
-height_source values: "overture" (real value), "floors" (num_floors * floor_height),
-                      "class_default" (ASSUMED height for a pole/tower class, see OBSTACLE_DEFAULTS).
+The height_source field records whether a height came from Overture, a floor
+count, or the default for an obstacle class.
 """
 
 import argparse
@@ -61,8 +46,7 @@ CANDIDATES = {
     "tokyo": ("Tokyo (Marunouchi)", 139.7661, 35.6812),
 }
 
-# Overture infrastructure `class` -> (assumed height m, assumed real radius m).
-# Use these heights when Overture omits them.
+# Fallback height and radius in metres for each Overture infrastructure class.
 OBSTACLE_DEFAULTS = {
     "street_lamp": (8.0, 0.3),
     "traffic_signals": (6.0, 0.3),
@@ -80,7 +64,7 @@ OBSTACLE_DEFAULTS = {
     "transformer": (3.0, 1.0),
     "substation": (6.0, 3.0),
 }
-# Wires hang at some height; stored as an attribute only (not turned into solid columns).
+# Store wire height on the line geometry.
 LINE_DEFAULT_HEIGHT = {"power_line": 15.0, "minor_line": 9.0, "communication_line": 8.0}
 TRANSPORT_SUBTYPES = ["road", "rail"]
 
@@ -182,9 +166,6 @@ def clean_and_measure(gdf, floor_height, use_floors, min_area, min_height, max_h
     return valid, stats
 
 
-# ----------------------------------------------------------------------------
-# Obstacles (poles, towers, lamps) and line layers
-# ----------------------------------------------------------------------------
 
 EMPTY_OBS_COLS = ["id", "kind", "height", "height_source", "geometry"]
 EMPTY_LINE_COLS = ["id", "kind", "class", "height", "geometry"]
@@ -209,7 +190,7 @@ def process_obstacles(infra, classes, min_radius, max_height, target_crs):
     obs["height_source"] = np.where(has, "overture", "class_default")
     obs["kind"] = obs["class"]
 
-    # Buffer in meters, so go to the metric CRS first.
+    # Project before buffering so radii are in metres.
     obs = obs.to_crs(target_crs)
     radius = np.maximum(default_r, min_radius)
     geoms = obs.geometry.to_numpy().copy()
@@ -302,7 +283,6 @@ def main():
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # ---- Step 1: score candidate cities by building-height coverage ----
     results = {}
     for slug in slugs:
         name, lon, lat = CANDIDATES[slug]
@@ -344,7 +324,6 @@ def main():
     if not chosen:
         sys.exit("Nothing to export.")
 
-    # ---- Step 2: export buildings, then add obstacles and lines for chosen cities ----
     written = []
     for slug, (valid, s) in chosen:
         crs = valid.crs

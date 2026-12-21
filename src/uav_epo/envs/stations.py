@@ -82,6 +82,8 @@ def schedule_landings(env, home_dist: np.ndarray,
     # A completed landing reserves the pad for the service cooldown.
     landing_candidate = ((env.mission_phase == 1) & (home_dist < PAD_RADIUS)
                          & ~collided & (np.linalg.norm(env.vel, axis=1) <= LANDING_MAX_SPEED))
+    if env.fixed_missions:
+        landing_candidate &= env.active
     reached = np.zeros(env.num_drones, dtype=bool)    # complete mission, not intermediate delivery
     queue_needed = np.zeros(env.num_drones, dtype=bool)
     for sid in range(NUM_STATIONS):
@@ -106,6 +108,8 @@ def schedule_landings(env, home_dist: np.ndarray,
                    | ((approach_owner >= 0) & (approach_owner != np.arange(env.num_drones))))
     queue_needed |= ((env.mission_phase == 1) & (home_dist < PAD_QUEUE_TRIGGER_RADIUS)
                      & pad_blocked & ~reached & ~collided)
+    if env.fixed_missions:
+        queue_needed &= env.active
     newly_queued = np.zeros(env.num_drones, dtype=bool)
     for i in np.flatnonzero(queue_needed & ~env.pad_queued):
         sid = int(env.station_id[i])

@@ -430,13 +430,33 @@ def normalize_geojson_paths(
         raise ValueError("No GeoJSON map files were provided.")
     return paths
 
+def resolve_geojson_path(path: str | Path) -> Path:
+    map_path = Path(path)
+    if map_path.is_absolute() or map_path.is_file():
+        return map_path
+    project_root = Path(__file__).resolve().parents[2]
+    project_path = project_root / map_path
+    return project_path if project_path.is_file() else map_path
+
+
 def held_out_geojson_paths(
     training_paths: list[str], defaults: list[str], override: list[str] | None = None,
 ) -> list[str]:
-    """Select the held-out suite, preserving synthetic-only training workflows."""
+    """Select a suite with no geographic maps shared with training."""
     if override is not None:
-        return normalize_geojson_paths(override)
-    return ["synthetic"] if training_paths == ["synthetic"] else list(defaults)
+        paths = normalize_geojson_paths(override)
+    else:
+        paths = ["synthetic"] if training_paths == ["synthetic"] else list(defaults)
+    geographic_training = {
+        resolve_geojson_path(path).resolve() for path in training_paths if path != "synthetic"
+    }
+    overlap = [
+        path for path in paths
+        if path != "synthetic" and resolve_geojson_path(path).resolve() in geographic_training
+    ]
+    if overlap:
+        raise ValueError(f"Training and held-out maps overlap: {', '.join(overlap)}")
+    return paths
 
 DIST_BIN_EDGES = [(0.0, 50.0), (50.0, 100.0), (100.0, 200.0), (200.0, 1e9)]     # 3D start-goal distance bins [m]
 

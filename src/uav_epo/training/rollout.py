@@ -47,11 +47,18 @@ def _configure_rollout_env(env, goal_range, ceiling_blend, realism_scale, hazard
     env.set_realism_scale(realism_scale)
     env.hazard_stage = hazard_stage
 
+def _paper_fitness_step(env, actions):
+    obs, rewards, terminated, truncated, info = env.step(actions)
+    return obs, rewards, terminated, truncated, info["crop_switched"]
+
+
 def _rollout_env_worker(conn, seed, env_kwargs, map_files) -> None:
     """Own one simulator and serve ordered rollout requests over a pipe."""
     env = None
     promotion_env = None
     promotion_rng = None
+    fitness_env = None
+    fitness_rng = None
     try:
         random.seed(seed)
         np.random.seed(seed)
@@ -61,7 +68,7 @@ def _rollout_env_worker(conn, seed, env_kwargs, map_files) -> None:
         env.reseed_noise(seed)
         fields = ("num_drones", "obs_dim", "action_dim", "hazard_mode", "hazard_stage",
                   "pedestrian_hazards", "hazard_stage1_total",
-                  "max_hazards", "bird_indices", "pedestrian_indices")
+                  "max_hazards", "bird_indices", "pedestrian_indices", "max_episode_steps")
         conn.send((True, {key: getattr(env, key) for key in fields}))
         learned = env.hazard_mode == "ppo"
         while True:
@@ -85,6 +92,29 @@ def _rollout_env_worker(conn, seed, env_kwargs, map_files) -> None:
                 if not (trunc & ~term).any():
                     info.pop("final_obs")
                 result = (obs, rewards, term, trunc, info), env._hazard_observations() if learned else None
+            elif command == "paper_reset":
+                result, _ = env.reset()
+            elif command == "paper_step":
+                obs, rewards, term, trunc, info = env.step(data)
+                result = obs, rewards, term, trunc, {"final_obs": info["final_obs"]}
+            elif command in ("paper_fitness_reset", "paper_fitness_step"):
+                rollout_rng = random.getstate(), np.random.get_state()
+                try:
+                    if command == "paper_fitness_reset":
+                        if fitness_env is None:
+                            fitness_env = env.make_copy()
+                        random.seed(data)
+                        np.random.seed(data)
+                        fitness_env.reseed_noise(data)
+                        result, _ = fitness_env.reset(seed=data)
+                    else:
+                        random.setstate(fitness_rng[0])
+                        np.random.set_state(fitness_rng[1])
+                        result = _paper_fitness_step(fitness_env, data)
+                    fitness_rng = random.getstate(), np.random.get_state()
+                finally:
+                    random.setstate(rollout_rng[0])
+                    np.random.set_state(rollout_rng[1])
             elif command in ("promotion_reset", "promotion_step"):
                 rollout_rng = random.getstate(), np.random.get_state()
                 try:
@@ -124,6 +154,8 @@ def _rollout_env_worker(conn, seed, env_kwargs, map_files) -> None:
         except (EOFError, OSError):
             pass
     finally:
+        if fitness_env is not None:
+            fitness_env.close()
         if promotion_env is not None:
             promotion_env.close()
         if env is not None:
@@ -206,11 +238,12 @@ class _RolloutWorkers:
                 else:
                     os.environ[key] = value
 
-    def exchange(self, command, payloads) -> list:
+    def exchange(self, command, payloads, *, envs=None) -> list:
+        selected = self.envs if envs is None else envs
         try:
-            for env, payload in zip(self.envs, payloads, strict=True):
+            for env, payload in zip(selected, payloads, strict=True):
                 env.conn.send((command, payload))
-            return [env.receive() for env in self.envs]
+            return [env.receive() for env in selected]
         except BaseException:
             self.close()
             raise

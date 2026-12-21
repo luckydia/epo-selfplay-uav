@@ -29,13 +29,10 @@ def update_fitness(trainer) -> None:
     trainer.fit_cnt.zero_()
 
 def evolve_followers(trainer) -> bool:
-    """
-    Selection on the WINDOW of finished episodes (shaped success score). Every follower needs MIN_EPISODES_PER_LATENT
-    episodes. The worst EVO_REPLACE_FRAC of the followers are replaced, but only those that are EVO_Z standard
-    errors worse than the elite mean (the old spread threshold fired on noise). Children: uniform crossover of two
-    elites + Gaussian mutation, pushed away from the other followers when too close (PHI_MIN_DIST); the reward style
-    genes are crossed and mutated the same way. Survivors keep half of their window, replaced latents start fresh.
-    At the final curriculum stage, follower replacement can be frozen independently of master promotion.
+    """Replace weak followers using elite crossover and Gaussian mutation.
+
+    Rank followers on finished episodes and require a gap from the elite mean.
+    Retain half the evidence for survivors and reset it for replaced followers.
     """
     K = trainer.population_size
     trainer.last_evo_replaced = 0
@@ -44,19 +41,20 @@ def evolve_followers(trainer) -> bool:
         return False
     cnt = trainer.win_cnt[1:]
     if bool((cnt < MIN_EPISODES_PER_LATENT).any()):
-        return False                                    # Wait for enough episodes per follower.
+        return False
     mean = trainer.win_sum[1:] / cnt
     var = (trainer.win_sq[1:] / cnt - mean ** 2).clamp(min=0.0)
     se = torch.sqrt(var / cnt)
-    nfol = K - 1
-    n_replace = int(min(nfol - 2, max(1, round(EVO_REPLACE_FRAC * nfol))))
-    order = torch.argsort(mean, descending=True)        # follower indices (0-based), best first
-    elites, weak = order[:nfol - n_replace], order[nfol - n_replace:]
-    el_mean = float(mean[elites].mean())
-    el_se = math.sqrt(float((se[elites] ** 2).sum())) / len(elites)
+    follower_count = K - 1
+    n_replace = int(min(follower_count - 2, max(1, round(EVO_REPLACE_FRAC * follower_count))))
+    # These indices exclude the master. Add one to index the full population.
+    order = torch.argsort(mean, descending=True)
+    elites, weak = order[:follower_count - n_replace], order[follower_count - n_replace:]
+    elite_mean = float(mean[elites].mean())
+    elite_se = math.sqrt(float((se[elites] ** 2).sum())) / len(elites)
     replace = [int(w) for w in weak
-               if el_mean - float(mean[w]) > EVO_Z * math.sqrt(float(se[w]) ** 2 + el_se ** 2)]
-    if not replace:                                      # Keep collecting and downweight the current window if needed.
+               if elite_mean - float(mean[w]) > EVO_Z * math.sqrt(float(se[w]) ** 2 + elite_se ** 2)]
+    if not replace:
         if float(cnt.min()) > EVO_MAX_WINDOW:
             trainer.win_sum *= 0.5
             trainer.win_sq *= 0.5
@@ -67,7 +65,8 @@ def evolve_followers(trainer) -> bool:
         for w in replace:
             idx = w + 1
             others = torch.cat([trainer.phi[1:idx], trainer.phi[idx + 1:]])
-            for attempt in range(6):                      # push the child away from existing followers
+            # Increase mutation noise on retries to give close offspring more room to spread.
+            for attempt in range(6):
                 pick = elites[torch.randperm(len(elites), device=elites.device)[:2]] + 1
                 mask = torch.rand(trainer.latent_dim, device=DEVICE) < 0.5
                 child = torch.where(mask, trainer.phi[int(pick[0])], trainer.phi[int(pick[1])])
@@ -87,8 +86,8 @@ def evolve_followers(trainer) -> bool:
         for idx, pick in offspring:
             if trainer.use_styles:
                 parents = trainer.style_z[pick]
-                zmask = torch.rand(STYLE_CANDIDATES, parents.shape[1], device=DEVICE) < 0.5
-                candidates = torch.where(zmask, parents[0], parents[1])
+                style_mask = torch.rand(STYLE_CANDIDATES, parents.shape[1], device=DEVICE) < 0.5
+                candidates = torch.where(style_mask, parents[0], parents[1])
                 candidates = (candidates + torch.randn_like(candidates) * STYLE_MUTATION_STD).clamp(-1.0, 1.0)
                 nearest = torch.cdist(candidates, retained_styles).amin(dim=1)
                 child_style = candidates[nearest.argmax()]
@@ -115,7 +114,7 @@ def reset_latent_evidence(trainer, idx: int) -> None:
         state["exp_avg_sq"][idx] = 0.0
 
 def select_best_latent(trainer) -> int:
-    """Index of the latent with the best smoothed fitness (the master if it is at least as good / nothing is known)."""
+    """Return the best latent by smoothed fitness, preferring the master on ties."""
     K = trainer.population_size
     if K < 2 or not bool(trainer.fit_init[1:].any()):
         return 0
