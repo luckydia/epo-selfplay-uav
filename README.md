@@ -22,21 +22,21 @@ The simulator builds city crops from Overture Maps building footprints and heigh
 
 ![Shared UAV EPO actor and critic with latent conditioning](docs/figures/latent-actor-critic.png)
 
-*FiLM conditioning in the shared actor and critic. Thesis Figure 4.2.*
+*FiLM conditioning in the shared actor and critic*
 
 ## Results
 
-These results come from Chapter 5 of the reviewed thesis. The experiments use different traffic and scoring protocols.
+The experiments use different traffic and scoring protocols.
 
 ### Masked mixed-fleet test
 
 **EPO led with 23/27 landings (85.2%)**, compared with **21/27 (77.8%)** for latent PPO and **20/27 (74.1%)** for PPO. EPO also landed **23/27** with full observations.
 
-The test masked the focal UAV’s direct neighbor inputs. Its navigation and pad-availability inputs remained available, and 11 independently trained PPO and latent PPO UAVs supplied background traffic. Each method scored **one focal UAV per scenario** under each observation condition, giving **3 training seeds × 9 scenarios × 1 UAV = 27 missions**. See *Sensitivity to Observation Masking* in the thesis.
+The test masked the focal UAV’s direct neighbor inputs. Its navigation and pad-availability inputs remained available, and 11 independently trained PPO and latent PPO UAVs supplied background traffic. Each method scored **one focal UAV per scenario** under each observation condition, giving **3 training seeds × 9 scenarios × 1 UAV = 27 missions**.
 
 ### Standard held-out ablation
 
-The ablation used seeds **14, 23, and 1000** across Barcelona, Helsinki, and Vancouver. Each method controlled and scored the **entire 12-UAV fleet**, giving **3 training seeds × 9 scenarios × 12 UAVs = 324 missions per method**.
+The ablation used seeds **14, 23, and 1000** across Barcelona, Helsinki, and Vancouver, with 800 training iterartions. Each method controlled and scored the **entire 12-UAV fleet**, giving **3 training seeds × 9 scenarios × 12 UAVs = 324 missions per method**.
 
 | Method | Best validation checkpoint |
 | --- | ---: |
@@ -44,15 +44,14 @@ The ablation used seeds **14, 23, and 1000** across Barcelona, Helsinki, and Van
 | Latent PPO | **290/324 (89.51%)** |
 | UAV EPO | 281/324 (86.73%) |
 
-Latent PPO had the highest held-out mission completion rate among the best validation checkpoints. EPO completed seven fewer missions than PPO at iteration 800 and seven more under validation-based checkpoint selection. See thesis Tables 5.2 and 5.6.
+Latent PPO had the highest held-out mission completion rate among the best validation checkpoints. EPO completed seven fewer missions than PPO at iteration 800 and seven more under validation-based checkpoint selection.
 
 ### Long-range pilot
 
-One EPO checkpoint completed **140/156 fleet missions** with 12 UAVs and **12/13 solo missions** without retraining. The longest successful mission had a **7.98 km direct round-trip distance**. Training used a **700 m mission cap**. The pilot covered 13 selected starting configurations. See thesis §5.6.2 and Table 5.11.
-
+One EPO checkpoint completed **140/156 fleet missions** with 12 UAVs and **12/13 solo missions** without retraining. The longest successful mission had a **7.98 km direct round-trip distance**. Training used a **700 m mission cap**. The pilot covered 13 selected starting configurations.
 ![Top-down view of 12 UAV routes through a 5 km Vancouver crop](docs/figures/vancouver-fleet-routes.png)
 
-*Vancouver fleet replay on a 5 km crop. Redrawn from the replay in thesis Figure 5.11.*
+*Vancouver fleet replay on a 5 km crop.*
 
 ## City maps and experiments
 
