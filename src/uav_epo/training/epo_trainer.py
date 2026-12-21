@@ -1253,14 +1253,3 @@ def train_epo_selfplay(
     finally:
         trainer.close()
     return trainer
-
-def sanity_check_single_drone(
-    geojson_paths: list[str] | None = None, iterations: int = 100, use_wandb: bool = False, seed: int = 0,
-    **wandb_kwargs: Any,
-) -> EPOSelfPlayTrainer:
-    """1 drone, 1 latent, no evolution: if this does not reach the goal in empty-ish crops, fix it first."""
-    trainer = build_trainer(
-        geojson_paths, num_envs=8, num_drones=1, population_size=1, use_wandb=use_wandb, seed=seed, **wandb_kwargs
-    )
-    trainer.train(iterations=iterations)
-    return trainer

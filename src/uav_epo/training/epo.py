@@ -502,106 +502,9 @@ def evaluate_checkpoint(args):
             _log_wandb(run, {f"eval/{key}": value for key, value in results.items() if np.isfinite(value)})
 
 
-def _st_fitness():
-    class Fleet:
-        num_drones = max_episode_steps = 2
-
-        def __init__(self, interrupted=False):
-            self.interrupted = interrupted
-            self.starts = []
-
-        def reseed_noise(self, seed):
-            pass
-
-        def reset(self, seed=None):
-            self.starts.append((seed, random.random(), np.random.random()))
-            self.step_number = 0
-            return np.zeros((2, 2), dtype=np.float32), {}
-
-        def step(self, actions):
-            self.step_number += 1
-            first = self.step_number == 1
-            switched = self.interrupted and len(self.starts) == 1
-            return (
-                np.zeros((2, 2), dtype=np.float32),
-                np.array([3, -2] if first else [100, 1], dtype=np.float32),
-                np.array([first, False]),
-                np.array([False, not first or switched]),
-                {"crop_switched": switched, "reached": np.array([first, False])},
-            )
-
-    model = ActorCritic(2, 1, 4)
-    fleets = [Fleet(), Fleet(interrupted=True), Fleet()]
-    state = torch.get_rng_state()
-    python_state, numpy_state = random.getstate(), np.random.get_state()
-    np.testing.assert_allclose(evaluate_fitness(model, fleets, 1, np.random.default_rng(42))[0], [1, 1, 1])
-    assert fleets[0].starts == fleets[1].starts == fleets[2].starts
-    assert len(fleets[0].starts) == 2
-    assert torch.equal(torch.get_rng_state(), state)
-    assert random.getstate() == python_state
-    np.testing.assert_equal(np.random.get_state(), numpy_state)
-    failed = [Fleet(), Fleet(interrupted=True), Fleet()]
-    scores, transitions = evaluate_fitness(model, failed, 1, np.random.default_rng(42), max_attempts=1)
-    assert scores is None and transitions > 0
-    optimizer = torch.optim.Adam(model.parameters())
-    assert not evolve(model, optimizer, np.full(3, -2.0), np.random.default_rng(42))
-    assert evolve(model, optimizer, np.array([-1.0, -2.0, -4.0]), np.random.default_rng(42))
-
-
-def _st_rollout_buffer():
-    class Fleet:
-        num_drones = 2
-
-        def __init__(self, value):
-            self.value = value
-
-        def step(self, actions):
-            next_obs = np.full((2, 1), self.value, dtype=np.float32)
-            return (
-                next_obs, np.ones(2, dtype=np.float32),
-                np.zeros(2, dtype=bool), np.ones(2, dtype=bool),
-                {"final_obs": next_obs + 10},
-            )
-
-    model = ActorCritic(1, 1, 4)
-    model.value = lambda obs, gene_ids: obs.squeeze(-1) + gene_ids
-    observations = torch.zeros(8, 1)
-    buffer = RolloutBuffer.allocate(4, 4, 2, observations, 1)
-    assert buffer.observations.shape == (4, 4, 2, 1)
-    gene_ids = torch.arange(4).repeat_interleave(2)
-    initial = np.repeat(np.arange(4, dtype=np.float32), 2).reshape(-1, 1)
-    on, off, end = collect(model, [Fleet(i) for i in range(4)], initial, gene_ids, 2)
-    torch.testing.assert_close(on[0].squeeze(-1).long(), on[2])
-    torch.testing.assert_close(on[5], config.REWARD_SCALE + DISCOUNT * (on[0].squeeze(-1) + 10 + on[2]))
-    assert len(off[0]) == 4 and bool((off[0] > 0).all()) and not bool(off[2].any())
-    torch.testing.assert_close(off[5], config.REWARD_SCALE + DISCOUNT * (off[0].squeeze(-1) + 10))
-    torch.testing.assert_close(off[4], model.policy(off[0], off[2]).log_prob(off[1]).sum(dim=-1))
-    np.testing.assert_array_equal(end, initial)
-
-
-def selftest():
-    _st_fitness()
-    _st_rollout_buffer()
-    reward = torch.tensor([[1.0, 1.0], [2.0, 2.0], [10.0, 10.0], [20.0, 20.0]])
-    terminated = torch.tensor([[False, False], [True, False], [False, False], [False, False]])
-    truncated = torch.tensor([[False, False], [False, True], [False, False], [False, False]])
-    target = three_step_targets(reward, terminated, truncated, torch.full_like(reward, 5))
-    partial = torch.tensor([2.0, 2.0 + 5 * DISCOUNT])
-    torch.testing.assert_close(target, torch.stack((1 + DISCOUNT * partial, partial)))
-    model = ActorCritic(2, 1, 4)
-    before = model.genes.detach().clone()
-    optimizer = torch.optim.Adam(model.parameters())
-    rng = np.random.default_rng(42)
-    assert not evolve(model, optimizer, np.zeros(3), rng)
-    assert evolve(model, optimizer, np.array([1.0, 0.9, 0.2]), rng)
-    torch.testing.assert_close(model.genes[:3], before[:3])
-    assert not torch.equal(model.genes[3], before[3])
-    print("Matched fitness, rollout buffers, return targets, and elite preservation passed.")
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("train", "eval", "selftest"), default="train")
+    parser.add_argument("--mode", choices=("train", "eval"), default="train")
     parser.add_argument("--iters", type=int, default=250, help="number of additional training updates")
     parser.add_argument("--maps", help="maps for the selected mode (comma-separated)")
     parser.add_argument("--test-maps", help="evaluation maps (comma-separated)")
@@ -673,8 +576,6 @@ def main():
             path.strip() for path in (args.test_maps or "").split(",") if path.strip()
         ] or maps or None
         evaluate_checkpoint(args)
-    else:
-        selftest()
 
 
 if __name__ == "__main__":

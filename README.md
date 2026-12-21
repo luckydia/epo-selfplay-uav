@@ -8,8 +8,6 @@ Run from the repository root with [uv](https://docs.astral.sh/uv/getting-started
 
 ```sh
 uv sync --locked
-uv run --locked -m src.uav_epo.cli --mode selftest
-uv run --locked -m src.uav_epo.cli --mode smoke --maps synthetic
 uv run --locked -m src.uav_epo.cli --mode train --variant epo --maps synthetic --iters 10 --seed 23
 ```
 
@@ -40,13 +38,13 @@ The test masked the focal UAV’s direct neighbor inputs. Its navigation and pad
 
 The ablation used seeds **14, 23, and 1000** across Barcelona, Helsinki, and Vancouver. Each method controlled and scored the **entire 12-UAV fleet**, giving **3 training seeds × 9 scenarios × 12 UAVs = 324 missions per method**.
 
-| Method | Final checkpoint at 800 iterations | Validation-selected checkpoint |
-| --- | ---: | ---: |
-| PPO | 280/324 (86.42%) | 274/324 (84.57%) |
-| Latent PPO | **285/324 (87.96%)** | **290/324 (89.51%)** |
-| UAV EPO | 273/324 (84.26%) | 281/324 (86.73%) |
+| Method | Best validation checkpoint |
+| --- | ---: |
+| PPO | 274/324 (84.57%) |
+| Latent PPO | **290/324 (89.51%)** |
+| UAV EPO | 281/324 (86.73%) |
 
-Latent PPO led under both checkpoint rules. EPO completed seven fewer missions than PPO at iteration 800 and seven more under validation-based checkpoint selection. See thesis Tables 5.2 and 5.6.
+Latent PPO had the highest held-out mission completion rate among the best validation checkpoints. EPO completed seven fewer missions than PPO at iteration 800 and seven more under validation-based checkpoint selection. See thesis Tables 5.2 and 5.6.
 
 ### Long-range pilot
 

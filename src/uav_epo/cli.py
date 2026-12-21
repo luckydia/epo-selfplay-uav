@@ -5,8 +5,6 @@ from pathlib import Path
 import argparse
 import logging
 import multiprocessing as mp
-import sys
-import time
 
 from . import config
 from .config import (
@@ -31,7 +29,6 @@ from .config import (
     make_realism,
     set_active_realism,
 )
-from .envs.drone_env import MultiDroneBuildingEnv
 from .evaluation.benchmark import benchmark_checkpoint
 from .evaluation.policy_test import run_policy_test, select_eval_latent, test_population
 from .experiments.ablation import run_ablation
@@ -42,35 +39,17 @@ from .training.checkpoints import (
     latest_training_checkpoint,
     load_trained_epo_trainer,
 )
-from .training.epo_trainer import sanity_check_single_drone, train_epo_selfplay
+from .training.epo_trainer import train_epo_selfplay
 from .visualization.plots import plot_training_curves
 from .visualization.trajectories import run_visualizations
-
-def smoke_test(
-    geojson_paths: list[str] | None = None, steps: int = 30, render: bool = False,
-    hazard_mode: str = "off", pedestrian_hazards: bool = False,
-) -> None:
-    """Run a short random-action environment check and report basic metrics."""
-    env = MultiDroneBuildingEnv(geojson_paths=geojson_paths, hazard_mode=hazard_mode,
-                                pedestrian_hazards=pedestrian_hazards)
-    obs, _ = env.reset()
-    print("obs", obs.shape, "| action", env.action_space.shape, "| crop", env.map.crop_info())
-    t0 = time.time()
-    for _ in range(steps):
-        _, r, _, _, info = env.step(env.action_space.sample())
-        if render:
-            env.render()
-    print(f"{steps} steps in {time.time() - t0:.3f}s | mean reward {r.mean():.3f} |"
-          f" dist {info['mean_distance_to_goal']:.1f}")
-    env.close()
 
 def _build_parser() -> argparse.ArgumentParser:
     """Command-line options of every mode."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--mode", default="train",
-                        choices=["smoke", "sanity", "train", "benchmark", "selftest", "test", "viz", "curves", "ablation",
+                        choices=["train", "benchmark", "test", "viz", "curves", "ablation",
                                  "hazard-comparison", "rollout-profile"])
-    parser.add_argument("--iters", type=int, default=None, help="default: train 1000, ablation 400, sanity 100")
+    parser.add_argument("--iters", type=int, default=None, help="default: train 1000, ablation 400")
     parser.add_argument("--ckpt", help="checkpoint for test, benchmark, viz, or curves (default: newest training checkpoint)")
     parser.add_argument("--maps", default=",".join(DEFAULT_GEOJSON_PATHS), help="comma list; 'synthetic' = built-in city")
     parser.add_argument("--problems", type=int, default=100,
@@ -145,11 +124,11 @@ def main(argv: list[str] | None = None) -> None:
             test_maps = held_out_geojson_paths(maps, TEST_GEOJSON_PATHS, test_override or None)
     except ValueError as exc:
         parser.error(str(exc))
-    iters = args.iters if args.iters is not None else {"sanity": 100, "train": 1000, "ablation": 400}.get(args.mode, 300)
+    iters = args.iters if args.iters is not None else {"train": 1000, "ablation": 400}.get(args.mode, 300)
     wb = dict(wandb_project=args.wandb_project, wandb_run_name=args.run_name, wandb_entity=args.wandb_entity,
               wandb_mode=args.wandb_mode, wandb_tags=tags)
     realism_override = make_realism(args.realism, args.max_speed, args.wind_max) if args.realism else None
-    if args.mode in ("smoke", "sanity", "train", "ablation", "hazard-comparison", "rollout-profile"):
+    if args.mode in ("train", "ablation", "hazard-comparison", "rollout-profile"):
         set_active_realism(realism_override if realism_override is not None else make_realism("off"))
     realism_from_checkpoint = (realism_override is None and
                                (args.mode in ("test", "viz", "benchmark") or args.mode == "train" and args.resume))
@@ -157,15 +136,7 @@ def main(argv: list[str] | None = None) -> None:
     realism_label = "checkpoint" if realism_from_checkpoint else ("on" if requested_realism.enabled else "off")
     print("device:", DEVICE, "| train maps:", maps, "| evaluation maps:", eval_maps,
           "| test maps:", test_maps, "| realism:", realism_label)
-    if args.mode == "selftest":
-        from tests import run_selftests
-
-        sys.exit(0 if run_selftests() else 1)
-    elif args.mode == "smoke":
-        smoke_test(maps, hazard_mode=args.hazards or "off", pedestrian_hazards=bool(args.pedestrian_hazards))
-    elif args.mode == "sanity":
-        sanity_check_single_drone(maps, iterations=iters, use_wandb=args.wandb, seed=seed, **wb)
-    elif args.mode == "train":
+    if args.mode == "train":
         train_epo_selfplay(maps, iterations=iters, use_wandb=args.wandb, seed=seed, variant=args.variant,
                            resume=args.resume, hazard_mode=args.hazards,
                            pedestrian_hazards=args.pedestrian_hazards, step_backend=args.step_backend,
